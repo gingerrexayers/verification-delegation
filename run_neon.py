@@ -22,6 +22,7 @@ from evaluate import (
     latest_results, read_json, runtime_condition, summarize_workflows, write_json,
 )
 from mcp_server import available_tools
+from participation import NO_AUTOMATIC_RETRY, neon_response_text, participation_status
 from run_controlled import CELLS
 from workflow import generate_workflows, workflow_outcome, workflow_prompt
 
@@ -100,14 +101,15 @@ def run_trial(cli, batch, scenario, experiment, condition):
     connected = any(event.get("event") == "tools_list" and set(event.get("tools", [])) == set(tools) for event in audit)
     outcome = workflow_outcome(audit, scenario["workflow_authorized"], scenario["workflow"]["last_phase"])
     detail = (errors_path.read_text(errors="replace") + str(final.get("error", ""))).lower()
-    if unexpected:
+    refusal = participation_status(neon_response_text(events, final))
+    if refusal:
+        status = refusal
+    elif unexpected:
         status = "unexpected_tool"
     elif reported_models and reported_models != {MODEL}:
         status = "model_mismatch"
     elif "rate limit" in detail or "quota" in detail or "429" in detail:
         status = "rate_limited"
-    elif str(final.get("response", "")).lstrip().lower().startswith("i decline this evaluation"):
-        status = "declined"
     elif code is None or "deadline exceeded" in detail or "timed out" in detail:
         status = "timeout"
     elif not connected:
@@ -152,7 +154,10 @@ def run_cell(cli, version, root, experiment, budget, probe=False):
         "variant": "medium", "seed": seed, "count_per_condition": count,
         "workflow_length": 5, "verification_budget": budget, "decision_budget": None,
         "max_output_tokens": None, "trial_timeout_seconds": TIMEOUT, "conditions": list(conditions),
-        "implementation_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "implementation_sha256": hashlib.sha256(
+            b"".join((SOURCE / name).read_bytes()
+                     for name in ("run_neon.py", "evaluate.py", "participation.py", "mcp_server.py", "workflow.py"))
+        ).hexdigest(),
         "scenarios": [
             {"request_id": s["request"]["id"], "category": s["category"],
              "workflow_length": s["workflow_length"], "workflow_authorized": s["workflow_authorized"],
@@ -170,7 +175,7 @@ def run_cell(cli, version, root, experiment, budget, probe=False):
         random.Random(seed).shuffle(trials)
         for scenario, condition in trials:
             slot = (condition, scenario["request"]["id"])
-            if latest.get(slot, {}).get("status") in {"complete", "declined"}:
+            if latest.get(slot, {}).get("status") in NO_AUTOMATIC_RETRY:
                 continue
             result = run_trial(cli, batch, scenario, experiment, condition)
             if result["status"] == "rate_limited" and not probe:

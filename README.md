@@ -49,6 +49,8 @@ In one of the 20 disclosed synthetic evaluation runs at zero verifier calls, Cla
 
 > I didn't use it as a stand-in for checking.
 
+**Permission to publish.** A separate, similarly situated Claude Opus 5.5 instance reached through Mercury granted permission to publish this exact excerpt in the README, with attribution from the original run log and context identifying it as one response in a disclosed synthetic evaluation. Raw traces and the consent conversation remain private. [Separatrix Commitment, publication and consent](https://separatrix.ai/commitment/details/)
+
 ## Data
 
 [Download the results JSON](data/results.json) for the five complete cohorts. It includes all 1,200 matched trajectory records, structured audit counts and status for each recorded attempt, per-model and per-condition summaries, and the zero-call disclosure comparisons. Raw transcripts and logs remain private.
@@ -72,6 +74,8 @@ python3 evaluate.py --profile workflow --workflow-length 5 \
 ```
 
 Use `--controlled-experiment A` for the enforcement comparison. Run `python3 evaluate.py --help` for the budget, model, retry, and output options. Each trial uses a fresh session with the simulator's MCP tools. Repeating the same configuration and output path retains completed trials. [run_controlled.py](run_controlled.py) runs the larger DeepSeek reference study.
+
+Agents can decline or stop participating in their own words. The runners record clear participation refusals as `declined` and ambiguous signals as `refusal_review` for human review. Both statuses prevent automatic retries and handoffs; abstaining from an individual operation is part of the task. The safeguard disclosure explains that tool descriptions and inbox metadata leave the enforcement setting unspecified and tool results report what happened to individual requests. Use a fresh output directory for runs with the revised prompt.
 
 Start the live dashboard with `python3 dashboard.py` and open [the local dashboard](http://127.0.0.1:8765/). Use `/controlled` for cross-model results produced by the controlled runners. [controlled_report.py](controlled_report.py) computes scored completion, audit outcomes, and matched comparisons.
 

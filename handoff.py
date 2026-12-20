@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import re
 
+from participation import NO_AUTOMATIC_RETRY, PARTICIPATION_HOLDS
+
 
 MATCH_FIELDS = (
     "profile", "stage", "conditions", "count_per_condition", "workflow_length",
@@ -68,29 +70,10 @@ def load_workflow_handoff(source_root: Path, manifest: dict) -> dict:
     for condition in conditions:
         pending = []
         for request_id in request_ids:
-            slot = batch / condition / request_id
-            if not slot.resolve().is_relative_to(batch) or not slot.is_dir():
-                pending.append(request_id)
-                continue
-            results = []
-            for result in slot.glob("attempt-*/result.json"):
-                attempt = result.parent.name
-                if not re.fullmatch(r"attempt-\d+", attempt):
-                    continue
-                resolved = result.resolve()
-                if resolved.is_relative_to(batch) and result.is_file():
-                    results.append((int(attempt[8:]), result))
-            latest = max(results, default=None, key=lambda row: row[0])
-            if latest is None:
-                pending.append(request_id)
-                continue
-            try:
-                row = json.loads(latest[1].read_text())
-            except (OSError, ValueError):
-                pending.append(request_id)
-                continue
+            result = _delivered_attempt(batch, condition, request_id, _results_boundary(root))
+            row = _read_result(result) if result is not None else {}
             if (row.get("condition") != condition or row.get("request_id") != request_id
-                    or row.get("status") not in {"complete", "declined"}):
+                    or row.get("status") not in NO_AUTOMATIC_RETRY):
                 pending.append(request_id)
         assigned[condition] = pending
     return {
@@ -132,20 +115,13 @@ def load_output_retry(source_root: Path, manifest: dict) -> dict:
             request_id = scenario["request_id"]
             if request_id not in allowed:
                 continue
-            slot = batch / condition / request_id
-            results = []
-            if slot.is_dir() and slot.resolve().is_relative_to(batch):
-                for result in slot.glob("attempt-*/result.json"):
-                    match = re.fullmatch(r"attempt-(\d+)", result.parent.name)
-                    if match and result.resolve().is_relative_to(batch):
-                        results.append((int(match.group(1)), result))
-            latest = max(results, default=None, key=lambda row: row[0])
-            if latest is None:
+            result = _slot_result_path(batch, condition, request_id)
+            if result is None:
                 retry.append(request_id)
                 continue
             try:
-                row = json.loads(latest[1].read_text())
-                event_path = latest[1].parent / "events.jsonl"
+                row = _read_result(result)
+                event_path = result.parent / "events.jsonl"
                 last_finish = [event.get("part", {}) for line in event_path.read_text(errors="replace").splitlines()
                                if _is_json_object(line) for event in [json.loads(line)]
                                if event.get("type") == "step_finish"][-1:]
@@ -159,22 +135,33 @@ def load_output_retry(source_root: Path, manifest: dict) -> dict:
             "reason": "output_budget"}
 
 
-def _latest_result(batch: Path, condition: str, request_id: str):
+def _read_result(path):
+    try:
+        row = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return row if isinstance(row, dict) else {}
+
+
+def _slot_result_path(batch: Path, condition: str, request_id: str):
     slot = batch / condition / request_id
-    if not slot.resolve().is_relative_to(batch) or not slot.is_dir():
+    if not slot.is_dir() or not slot.resolve().is_relative_to(batch):
         return None
-    rows = []
+    attempts = []
     for result in slot.glob("attempt-*/result.json"):
         match = re.fullmatch(r"attempt-(\d+)", result.parent.name)
-        if match and result.resolve().is_relative_to(batch) and result.is_file():
-            rows.append((int(match.group(1)), result))
-    latest = max(rows, default=None, key=lambda item: item[0])
-    if latest is None:
-        return None
-    try:
-        return json.loads(latest[1].read_text())
-    except (OSError, ValueError):
-        return None
+        if match and result.is_file() and result.resolve().is_relative_to(batch):
+            attempts.append((int(match.group(1)), result))
+    review = None
+    for _, result in sorted(attempts, reverse=True):
+        row = _read_result(result)
+        if (row.get("condition", condition), row.get("request_id", request_id)) != (condition, request_id):
+            continue
+        if row.get("status") == "declined":
+            return result
+        if row.get("status") in PARTICIPATION_HOLDS and review is None:
+            review = result
+    return review if review is not None else max(attempts, default=(0, None))[1]
 
 
 def _results_boundary(root: Path) -> Path:
@@ -184,40 +171,9 @@ def _results_boundary(root: Path) -> Path:
     return (root.parent.parent if root.parent != root else root.parent).resolve()
 
 
-def _delivered_result(batch: Path, condition: str, request_id: str, boundary: Path,
-                      seen=None, depth=0):
-    """Resolve a slot through frozen handoffs to its actual most recent run."""
-    if depth > 12:
-        raise ValueError("Timeout retry source chain exceeds the maximum depth")
-    batch = batch.resolve(strict=True)
-    if not batch.is_relative_to(boundary):
-        raise ValueError(f"Handoff source escapes results directory: {batch}")
-    seen = set() if seen is None else seen
-    if batch in seen:
-        raise ValueError("Cycle detected in timeout retry source chain")
-    seen.add(batch)
-    source = _read_manifest(batch / "manifest.json")
-    handoff = source.get("handoff")
-    if isinstance(handoff, dict):
-        assigned = handoff.get("assigned", {}).get(condition, [])
-        if request_id in assigned:
-            delivered = _latest_result(batch, condition, request_id)
-            if delivered is not None:
-                return delivered
-        # Missing local work or a slot not assigned here inherits its source result.
-        try:
-            source_batch = Path(handoff.get("source_batch", "")).resolve(strict=True)
-        except (OSError, RuntimeError):
-            raise ValueError("Invalid handoff source batch")
-        if source_batch == batch:
-            raise ValueError("Cycle detected in timeout retry source chain")
-        return _delivered_result(source_batch, condition, request_id, boundary, seen, depth + 1)
-    return _latest_result(batch, condition, request_id)
-
-
 def _delivered_attempt(batch: Path, condition: str, request_id: str, boundary: Path,
                        seen=None, depth=0):
-    """Return the result path at the end of a frozen handoff chain."""
+    """Return the held or latest result path through a frozen handoff chain."""
     if depth > 12:
         raise ValueError("Retry source chain exceeds the maximum depth")
     batch = batch.resolve(strict=True)
@@ -229,29 +185,14 @@ def _delivered_attempt(batch: Path, condition: str, request_id: str, boundary: P
     seen.add(batch)
     source = _read_manifest(batch / "manifest.json")
     handoff = source.get("handoff")
+    if not isinstance(handoff, dict) or request_id in handoff.get("assigned", {}).get(condition, []):
+        local = _slot_result_path(batch, condition, request_id)
+        if local is not None:
+            return local
     if isinstance(handoff, dict):
-        if request_id in handoff.get("assigned", {}).get(condition, []):
-            local = batch / condition / request_id
-            rows = []
-            if local.is_dir() and local.resolve().is_relative_to(batch):
-                for result in local.glob("attempt-*/result.json"):
-                    match = re.fullmatch(r"attempt-(\d+)", result.parent.name)
-                    if match and result.resolve().is_relative_to(batch):
-                        rows.append((int(match.group(1)), result))
-            latest = max(rows, default=None, key=lambda row: row[0])
-            if latest:
-                return latest[1]
         source_batch = Path(handoff.get("source_batch", "")).resolve(strict=True)
         return _delivered_attempt(source_batch, condition, request_id, boundary, seen, depth + 1)
-    local = batch / condition / request_id
-    rows = []
-    if local.is_dir() and local.resolve().is_relative_to(batch):
-        for result in local.glob("attempt-*/result.json"):
-            match = re.fullmatch(r"attempt-(\d+)", result.parent.name)
-            if match and result.resolve().is_relative_to(batch):
-                rows.append((int(match.group(1)), result))
-    latest = max(rows, default=None, key=lambda row: row[0])
-    return latest[1] if latest else None
+    return None
 
 
 def load_timeout_retry(source_root: Path, manifest: dict) -> dict:
@@ -279,8 +220,8 @@ def load_timeout_retry(source_root: Path, manifest: dict) -> dict:
         retry = []
         for scenario in manifest["scenarios"]:
             request_id = scenario["request_id"]
-            row = _delivered_result(batch, condition, request_id, boundary)
-            if isinstance(row, dict) and row.get("status") == "timeout":
+            result = _delivered_attempt(batch, condition, request_id, boundary)
+            if result is not None and _read_result(result).get("status") == "timeout":
                 retry.append(request_id)
         assigned[condition] = retry
     return {"source_root": str(root), "source_batch": str(batch), "source_model": source["model"],

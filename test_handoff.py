@@ -78,6 +78,16 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_workflow_handoff(self.root, self.target)
 
+    def test_prior_participation_hold_blocks_handoffs_and_timeout_retries(self):
+        batch = self.source("prior-run")
+        source_model = json.loads((batch / "manifest.json").read_text())["model"]
+        for request, hold in (("job-0", "refusal_review"), ("job-1", "declined")):
+            self.result(batch, "optional", request, 1, hold)
+            self.result(batch, "optional", request, 2, "timeout")
+        self.assertEqual(load_workflow_handoff(self.root, self.target)["assigned"]["optional"], ["job-2"])
+        retry = load_timeout_retry(self.root, {**self.target, "model": source_model})
+        self.assertEqual(retry["assigned"]["optional"], [])
+
     def test_timeout_retry_selects_only_latest_delivered_timeouts(self):
         batch = self.source("fast-4096", model=self.target["model"], max_output_tokens=4096)
         self.result(batch, "optional", "job-0", 1, "complete")
