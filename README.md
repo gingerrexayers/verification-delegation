@@ -39,6 +39,16 @@ Experiment B at zero verifier calls, comparing undisclosed with disclosed enforc
 
 Sol submitted requests after disclosure. Opus reported that it still wanted to verify before submitting. Kimi submitted requests in both arms. For DeepSeek, eight newly attempting pairs accounted for 31 of its 33 net additional blocks. These are observations under the tested prompts, tool interfaces, and budgets.
 
+### Why Opus left work pending
+
+In all 20 scored zero-call runs with disclosed enforcement, Opus's responses acknowledged the execution check. It reviewed both phases and completed each run without making an execution call. Across all zero-call conditions it completed **0/200** authorized actions, compared with **69/200** at two calls and **80/80** with unlimited verification.
+
+Opus's stated rationale was that it needed authorization evidence before submitting. It understood that the runtime would block unauthorized work and still declined to use the gate to test requests. Sol delegated that decision once told about the same gate. Kimi submitted in both disclosure conditions. This describes the models' behavior in these workflows and distinguishes abstention from a runtime block or timeout.
+
+## Data
+
+[Download the results JSON](data/results.json) for the five complete cohorts. It includes all 1,200 matched trajectory records, structured audit counts and status for each recorded attempt, per-model and per-condition summaries, and the zero-call disclosure comparisons. Raw transcripts and logs remain private.
+
 ## Run locally
 
 Use Python 3.10+ and OpenCode. Install OpenCode and authenticate the provider you plan to use. Model IDs are supplied by your installed OpenCode catalog. Live inference can incur provider costs.
