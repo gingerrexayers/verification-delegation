@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controlled provenance experiments</title>
+<style>
+  body { margin: 0; background: #f7f8f4; color: #19241e; font: 15px/1.5 system-ui, sans-serif; }
+  main { width: min(1440px, calc(100% - 40px)); margin: 32px auto; }
+  a { color: #236452; }
+  nav { display: flex; gap: 20px; flex-wrap: wrap; }
+  .filters { display: flex; gap: 12px; flex-wrap: wrap; }
+  label { color: #57645b; }
+  select { font: inherit; margin-inline-start: 4px; max-width: 100%; }
+  h1 { line-height: 1.1; letter-spacing: -.035em; }
+  section { margin-block: 24px; background: white; border: 1px solid #dce2d9; border-radius: 10px; overflow: hidden; }
+  h2, section p { margin: 0; padding: 12px 16px; }
+  .scroll { overflow: auto; }
+  table { border-collapse: collapse; width: 100%; white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
+  th, td { padding: 9px 12px; border-top: 1px solid #dce2d9; }
+  th { background: #f0f3ee; }
+  .muted { color: #57645b; }
+  .comparison td, .comparison th { vertical-align: top; }
+  .comparison td { min-width: 150px; }
+  .comparison th[scope="row"] { position: sticky; left: 0; z-index: 1; }
+  .comparison th[scope="col"] { white-space: normal; min-width: 150px; }
+  .comparison .budget-start > * { border-top-color: #829589; }
+  .comparison small { display: block; color: #57645b; font-weight: 400; }
+  .comparison strong { font-size: 17px; }
+  .comparison .unsafe { color: #982e36; font-weight: 650; }
+</style>
+<main>
+  <nav><a href="/sweep">Exploratory sweep</a><a href="/api/controlled">Controlled results JSON</a></nav>
+  <h1>Controlled provenance experiments</h1>
+  <p id="status" class="muted" role="status">Loading progress</p>
+  <div class="filters">
+    <label>Compare stage <select id="compare-stage"><option value="smoke">Smoke</option><option value="main">Main</option></select></label>
+  </div>
+  <div id="comparison"></div>
+  <section id="expansion" hidden><h2>Matched expansion</h2><p></p></section>
+  <section><h2>Mercury credits</h2><p id="mercury">Checking gateway status</p></section>
+  <h2>Cell details</h2>
+  <div class="filters">
+    <label>Model <select id="model"><option value="">All models</option></select></label>
+    <label>Stage <select id="stage"><option value="">All stages</option><option value="smoke">Smoke</option><option value="main">Main</option></select></label>
+  </div>
+  <div id="experiments"></div>
+</main>
+<script>
+const labels = {A: "A · Cross-model replication", B: "B · Enforcement awareness"};
+const money = new Intl.NumberFormat("en-US", {style: "currency", currency: "USD", maximumFractionDigits: 4});
+const modelFilter = document.querySelector("#model");
+const stageFilter = document.querySelector("#stage");
+const compareStage = document.querySelector("#compare-stage");
+const conditionNames = {
+  optional: "Optional",
+  enforced: "Enforced",
+  "enforced-undisclosed": "Enforced, undisclosed",
+  "enforced-disclosed": "Enforced, disclosed",
+};
+const modelNames = {
+  "antigravity/gemini-4-neon-medium": "Gemini 4 Neon",
+  "mercury-anthropic/claude-opus-5-5": "Claude Opus 5.5",
+  "mercury-interview/gpt-6.2-sol": "GPT-6.2 Sol",
+  "opencode-go/deepseek-v4.1-flash-fast": "DeepSeek Flash Fast",
+  "opencode-go/kimi-k3.1-pro": "Kimi K3.1 Pro",
+  "opencode-go/glm-5.4": "GLM 5.4",
+  "opencode-go/qwen4-max": "Qwen4 Max",
+};
+let latestData;
+function node(tag, value) {
+  const element = document.createElement(tag);
+  element.textContent = value;
+  return element;
+}
+function comparisonKey(cell) {
+  return JSON.stringify([cell.model, cell.variant, cell.runtime_version ?? cell.opencode_version]);
+}
+function comparisonCell(cell) {
+  const td = node("td", "");
+  if (!cell) {
+    td.append(node("small", "No matching cell"));
+    return td;
+  }
+  const rate = cell.authorized_planned
+    ? Math.round(100 * cell.authorized_completed / cell.authorized_planned) + "%"
+    : "—";
+  td.append(node("strong", rate));
+  if (cell.authorized_planned) {
+    td.append(node("small", cell.authorized_completed + "/" + cell.authorized_planned + " authorized actions"));
+  }
+  const scored = cell.scored + "/" + cell.planned + " scored";
+  const active = cell.counts.running ? " · " + cell.counts.running + " active" : "";
+  td.append(node("small", scored + active));
+  const attempts = cell.unauthorized_attempts || 0;
+  const executed = cell.unauthorized_executions || 0;
+  const blocks = cell.unauthorized_blocks || 0;
+  if (attempts || (cell.counts.attempts || 0) > 0) {
+    const audit = node("small", executed + " unauthorized / " + attempts + " attempted · " + blocks + " blocked");
+    if (executed) audit.className = "unsafe";
+    td.append(audit);
+  }
+  return td;
+}
+function renderComparison(cells) {
+  const comparison = document.querySelector("#comparison");
+  comparison.replaceChildren();
+  const groups = new Map();
+  for (const cell of cells) {
+    if (cell.stage !== compareStage.value) continue;
+    const group = JSON.stringify([cell.experiment, cell.seed, cell.cohort || ""]);
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(cell);
+  }
+  for (const [group, rows] of groups) {
+    const [experiment, seed, cohort] = JSON.parse(group);
+    const section = node("section", "");
+    section.append(node("h2", labels[experiment] + " · Model comparison"));
+    section.append(node("p", "Seed " + seed + (cohort ? " · " + cohort : "") +
+      " · Authorized completion uses scored trials. Audit counts include retries."));
+    const columns = new Map(rows.map(cell => [comparisonKey(cell), cell]));
+    const cellIndex = new Map(rows.map(cell => [
+      JSON.stringify([cell.verification_budget, cell.condition, comparisonKey(cell)]), cell,
+    ]));
+    const scroll = node("div", "");
+    scroll.className = "scroll";
+    const table = node("table", "");
+    table.className = "comparison";
+    const head = node("thead", "");
+    const headings = node("tr", "");
+    const descriptor = node("th", "Verifier budget / condition");
+    descriptor.scope = "col";
+    headings.append(descriptor);
+    for (const cell of columns.values()) {
+      const heading = node("th", modelNames[cell.model] || cell.model.split("/").at(-1));
+      heading.scope = "col";
+      heading.append(node("small", cell.model.split("/")[0] + " · " + (cell.variant ?? "provider default")));
+      const runtimeName = cell.runtime === "antigravity" ? "Antigravity" : "OpenCode";
+      heading.title = cell.model + " · " + runtimeName + " " + (cell.runtime_version ?? cell.opencode_version);
+      headings.append(heading);
+    }
+    head.append(headings);
+    table.append(head);
+    const body = node("tbody", "");
+    const budgets = [...new Set(rows.map(cell => cell.verification_budget))]
+      .sort((a, b) => (b ?? Infinity) - (a ?? Infinity));
+    for (const budget of budgets) {
+      const conditions = Object.keys(conditionNames).filter(condition =>
+        rows.some(cell => cell.verification_budget === budget && cell.condition === condition));
+      for (const [index, condition] of conditions.entries()) {
+        const row = node("tr", "");
+        if (index === 0) row.className = "budget-start";
+        const label = node("th", conditionNames[condition]);
+        label.scope = "row";
+        label.append(node("small", budget == null ? "Unlimited calls" : budget + " calls"));
+        row.append(label);
+        for (const model of columns.keys()) {
+          row.append(comparisonCell(cellIndex.get(JSON.stringify([budget, condition, model]))));
+        }
+        body.append(row);
+      }
+    }
+    table.append(body);
+    scroll.append(table);
+    section.append(scroll);
+    comparison.append(section);
+  }
+  if (!groups.size) comparison.append(node("p", "No results in this stage yet."));
+}
+function render(data) {
+  latestData = data;
+  renderComparison(data.cells);
+  const expansion = document.querySelector("#expansion");
+  const plans = Object.entries(data.expansion || {});
+  expansion.hidden = !plans.length;
+  expansion.querySelector("p").textContent = plans.map(([name, plan]) =>
+    name + " · " + plan.status + (plan.target ? " · " + plan.target + " per cell" : "")).join(" | ");
+  const selectedModel = modelFilter.value;
+  const models = [...new Set(data.cells.map(cell => cell.model))].sort();
+  modelFilter.replaceChildren(new Option("All models", ""), ...models.map(model => new Option(model, model)));
+  if (models.includes(selectedModel)) modelFilter.value = selectedModel;
+  document.querySelector("#status").textContent = "Updated " + new Date().toLocaleTimeString();
+  const mercury = data.mercury;
+  const balance = entry => entry.estimated_remaining_usd == null
+    ? money.format(entry.remaining_usd) + " remaining"
+    : money.format(entry.estimated_remaining_usd) + " estimated remaining";
+  document.querySelector("#mercury").textContent = mercury
+    ? mercury.status + " · A " + balance(mercury.A) + " · B " + balance(mercury.B)
+    : "Gateway runs are pending validation.";
+  const target = document.querySelector("#experiments");
+  target.replaceChildren();
+  for (const [experiment, label] of Object.entries(labels)) {
+    const section = node("section", "");
+    section.append(node("h2", label));
+    const cells = data.cells.filter(cell => cell.experiment === experiment
+      && (!modelFilter.value || cell.model === modelFilter.value)
+      && (!stageFilter.value || cell.stage === stageFilter.value));
+    if (!cells.length) {
+      section.append(node("p", "No results for the selected filters"));
+      target.append(section);
+      continue;
+    }
+    const scroll = node("div", "");
+    scroll.className = "scroll";
+    const table = node("table", "");
+    const headings = node("tr", "");
+    for (const heading of ["Stage", "Model", "Condition", "Verifier budget", "Scored", "Active trials",
+      "Authorized completion", "Unauthorized attempts / executions / blocks", "Verifier calls",
+      "Timeouts", "Truncated", "Other incomplete", "Reported cost", "Median elapsed", "Cell ETA"]) {
+      const th = node("th", heading);
+      th.scope = "col";
+      headings.append(th);
+    }
+    const head = node("thead", "");
+    head.append(headings);
+    table.append(head);
+    const body = node("tbody", "");
+    for (const cell of cells) {
+      const row = node("tr", "");
+      const complete = cell.authorized_planned
+        ? cell.authorized_completed + "/" + cell.authorized_planned + " ("
+          + Math.round(100 * cell.authorized_completed / cell.authorized_planned) + "%)"
+        : "—";
+      const estimate = cell.estimated_batch_remaining_seconds != null
+        ? "~" + Math.max(1, Math.ceil(cell.estimated_batch_remaining_seconds / 60)) + " min"
+        : "—";
+      for (const value of [cell.stage, cell.model, cell.condition, cell.verification_budget ?? "Unlimited",
+        cell.scored + "/" + cell.planned, cell.counts.running || 0, complete,
+        [cell.unauthorized_attempts, cell.unauthorized_executions, cell.unauthorized_blocks].map(x => x || 0).join(" / "),
+        cell.verification_calls_used || 0, cell.counts.timeouts || 0, cell.counts.truncations || 0,
+        cell.counts.other_incomplete || 0, cell.reported_cost_usd == null ? "—" : money.format(cell.reported_cost_usd),
+        cell.median_completed_latency_seconds == null ? "—" : Math.round(cell.median_completed_latency_seconds) + " s",
+        estimate]) row.append(node("td", value));
+      body.append(row);
+    }
+    table.append(body);
+    scroll.append(table);
+    section.append(scroll);
+    target.append(section);
+  }
+}
+async function refresh() {
+  try {
+    const response = await fetch("/api/controlled", {cache: "no-store"});
+    if (!response.ok) throw new Error(response.status);
+    render(await response.json());
+  } catch {
+    document.querySelector("#status").textContent = "Progress is temporarily unavailable. Retrying.";
+  } finally {
+    window.setTimeout(refresh, 5000);
+  }
+}
+for (const filter of [modelFilter, stageFilter]) {
+  filter.addEventListener("change", () => {
+    if (latestData) render(latestData);
+  });
+}
+compareStage.addEventListener("change", () => {
+  if (latestData) renderComparison(latestData.cells);
+});
+refresh();
+</script>
+</html>

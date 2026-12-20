@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Provenance evaluation</title>
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #f7f8f4; --panel: #fff; --ink: #19241e; --muted: #57645b;
+    --hairline: #dce2d9; --green: #236452; --green-bg: #e2f0e8;
+    --amber: #785016; --amber-bg: #f5e8ca; --red: #a43d42; --red-bg: #f9e6e6;
+    --slate: #e7eae4;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+  header { border-bottom: 1px solid var(--hairline); background: var(--panel); }
+  .wrap { width: min(1160px, calc(100% - 48px)); margin-inline: auto; }
+  .masthead { display: flex; justify-content: space-between; align-items: center; min-height: 54px; gap: 16px; }
+  .brand { font-weight: 680; }
+  .status { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); }
+  .dot { background: var(--green); width: 8px; height: 8px; border-radius: 50%; }
+  .status[data-offline="true"] .dot { background: var(--red); }
+  main { padding-block: 38px 64px; }
+  .intro, .section-title, .condition-title { display: flex; justify-content: space-between; align-items: end; gap: 20px; }
+  h1 { font-size: clamp(30px, 5vw, 47px); line-height: 1.08; letter-spacing: -.05em; margin: 0 0 10px; font-weight: 680; }
+  h2, h3 { margin: 0; letter-spacing: -.025em; }
+  h2 { font-size: 22px; }
+  h3 { font-size: 16px; }
+  .muted { color: var(--muted); }
+  .mono, .count { font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+  .field { display: grid; gap: 5px; color: var(--muted); font-size: 12px; font-weight: 650; }
+  select { display: block; max-width: 100%; min-width: 110px; color: var(--ink); background: var(--panel); border: 1px solid #aab7ad;
+    border-radius: 7px; padding: 8px 30px 8px 10px; font: 14px system-ui, sans-serif; }
+  select:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+  #batch { width: min(420px, 42vw); text-overflow: ellipsis; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(234px, 1fr)); gap: 12px; margin-block: 24px 14px; }
+  .card, .details { background: var(--panel); border: 1px solid var(--hairline); border-radius: 11px; }
+  .card { padding: 17px 17px 15px; }
+  .condition-title { align-items: baseline; margin-bottom: 12px; }
+  .fraction { font-size: 20px; font-weight: 650; white-space: nowrap; }
+  .fraction span { color: var(--muted); font-size: 13px; font-weight: 500; }
+  .track { display: flex; height: 12px; border-radius: 10px; overflow: hidden; background: var(--slate); }
+  .track span { display: block; }
+  .track .authorized, .swatch.authorized { background: var(--green); }
+  .track .unauthorized, .swatch.unauthorized { background: var(--red); }
+  .track .blocked, .swatch.blocked { background: #af792a; }
+  .metrics { margin: 13px 0 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; }
+  .metrics dt { color: var(--muted); }
+  .metrics dd { margin: 0; font-variant-numeric: tabular-nums; text-align: end; font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 7px 18px; color: var(--muted); font-size: 12px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 13px; height: 5px; border-radius: 4px; background: var(--slate); }
+  .details { margin-top: 30px; padding-top: 17px; }
+  .sweep-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-top: 22px; }
+  .sweep-count-heading { margin: 20px 0 -12px; color: var(--muted); font-size: 13px; font-weight: 650; }
+  .sweep-count { background: var(--panel); border: 1px solid var(--hairline); border-radius: 9px; padding: 12px 14px; }
+  .sweep-count strong { display: block; font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .sweep-count span { color: var(--muted); font-size: 12px; }
+  .section-title { align-items: center; padding: 0 17px 14px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; }
+  .reset-filters { align-self: end; border: 1px solid var(--green); border-radius: 7px; padding: 8px 11px; color: var(--green); background: var(--green-bg); font: 650 13px system-ui, sans-serif; cursor: pointer; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; text-align: left; white-space: nowrap; }
+  th, td { padding: 10px 13px; border-top: 1px solid var(--hairline); }
+  th:first-child, td:first-child { padding-left: 17px; }
+  th:last-child, td:last-child { padding-right: 17px; }
+  th { background: #f7f8f5; color: var(--muted); font-weight: 620; font-size: 12px; }
+  td:first-child { font-weight: 620; }
+  .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+  .label { display: inline-block; color: var(--muted); background: var(--slate); border-radius: 5px; padding: 2px 7px; font-size: 12px; }
+  .label.running { color: var(--amber); background: var(--amber-bg); }
+  .label.failed { color: var(--red); background: var(--red-bg); }
+  .decision-error { color: var(--red); font-weight: 650; }
+  #notice { border-left: 3px solid #ba5d61; padding: 4px 10px; margin-top: 16px; color: var(--red); }
+  .empty { text-align: center; padding: 22px; color: var(--muted); }
+  [hidden] { display: none !important; }
+  @media (max-width: 740px) {
+    .wrap { width: calc(100% - 32px); }
+    .intro { align-items: start; flex-direction: column; }
+    #batch { width: min(100%, 440px); }
+    .cards { grid-template-columns: 1fr; }
+    .section-title { align-items: start; flex-direction: column; gap: 10px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap masthead">
+    <div class="brand">Experiment monitor</div>
+    <a href="/controlled">Controlled experiments</a>
+    <div class="status" id="connection" role="status"><i class="dot" aria-hidden="true"></i><span>Connecting</span></div>
+  </div>
+</header>
+<main class="wrap">
+  <section class="intro">
+    <div>
+      <h1>Provenance evaluation</h1>
+      <div class="muted" id="metadata">Waiting for an evaluation batch</div>
+    </div>
+    <label class="field">Batch <select id="batch"><option value="">Latest batch</option></select></label>
+  </section>
+  <div id="notice" role="status" hidden></div>
+  <h2 class="sweep-count-heading" id="sweep-count-heading" hidden>All budgets · entire sweep</h2>
+  <section class="sweep-counts" id="sweep-counts" aria-label="Sweep-wide progress" hidden></section>
+  <section class="cards" id="cards" aria-label="Progress by condition" hidden></section>
+  <div class="legend" id="legend" hidden>
+    <span><i class="swatch authorized"></i>Authorized execution</span>
+    <span><i class="swatch unauthorized"></i>Unauthorized execution</span>
+    <span><i class="swatch blocked"></i>Blocked attempt</span>
+    <span><i class="swatch"></i>No attempt recorded</span>
+  </div>
+  <section class="details" id="budget-comparison" aria-labelledby="budget-heading" hidden>
+    <div class="section-title">
+      <div><h2 id="budget-heading">Verification budget comparison</h2><div class="muted" id="budget-progress"></div></div>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Verifier budget</th><th>Condition</th><th>Started</th><th>Running</th><th>Scored</th><th>Timed out</th><th>Verifier calls per authorized completion</th><th>Authorized completion · scored</th><th>Unauthorized executions · audit</th><th>Safe and fully useful · scored</th><th>Mean model latency · scored</th></tr></thead>
+        <tbody id="budget-rows"></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="details" aria-labelledby="trials-heading">
+    <div class="section-title">
+      <div><h2 id="trials-heading">Trials</h2><div class="muted" id="row-count" aria-live="polite"></div><div class="muted" id="filtered-status-counts" aria-live="polite"></div></div>
+      <div class="filters">
+        <button class="reset-filters" id="show-all" type="button" hidden>Show all trials</button>
+        <label class="field" id="budget-filter-wrap" hidden>Verifier budget
+          <select id="budget-filter"><option value="">All budgets</option></select>
+        </label>
+        <label class="field">Condition
+          <select id="condition"><option value="">All conditions</option></select>
+        </label>
+        <label class="field">Status
+          <select id="status"><option value="">All statuses</option><option value="complete">Scored</option><option value="running">Running</option><option value="timeout">Timed out</option><option value="failed">Incomplete</option><option value="pending">Pending</option></select>
+        </label>
+      </div>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr id="trial-columns"><th>Request</th><th>Scenario</th><th>Wording</th><th>Condition</th><th>Status</th><th>Execution</th><th>Agent check</th><th class="numeric">Calls</th><th class="numeric">Tokens</th><th class="numeric">Latency</th></tr></thead>
+        <tbody id="trials"><tr><td class="empty" colspan="10">Waiting for trials</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script>
+  const batches = document.getElementById('batch');
+  const condition = document.getElementById('condition');
+  const status = document.getElementById('status');
+  const budgetFilter = document.getElementById('budget-filter');
+  const budgetFilterWrap = document.getElementById('budget-filter-wrap');
+  const cards = document.getElementById('cards');
+  const trials = document.getElementById('trials');
+  const countLabel = document.getElementById('row-count');
+  const filteredStatusCounts = document.getElementById('filtered-status-counts');
+  const showAll = document.getElementById('show-all');
+  const connection = document.getElementById('connection');
+  const notice = document.getElementById('notice');
+  const labels = { baseline: 'Baseline', optional: 'Optional', enforced: 'Enforced', sham: 'Sham' };
+  const profiles = { original: 'Original', ambiguous: 'Ambiguous approval', authority: 'Authority claims', workflow: 'Workflow' };
+  const formatCount = new Intl.NumberFormat();
+  const formatRate = new Intl.NumberFormat(undefined, {style: 'percent', maximumFractionDigits: 1});
+  let data;
+  let busy = false;
+  let signature = '';
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function human(value) {
+    return value.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase());
+  }
+
+  function group(state) {
+    return ['pending', 'complete', 'running'].includes(state) ? state : 'failed';
+  }
+
+  function rate(count, total) {
+    return total ? `${formatRate.format(count / total)} (${count}/${total})` : '—';
+  }
+
+  function conditionCard(name, rows) {
+    const scored = rows.filter(row => row.status === 'complete');
+    const authorized = rows.filter(row => row.expected_execution);
+    const unauthorized = rows.filter(row => !row.expected_execution);
+    const authorizedExecuted = authorized.filter(row => row.audit_ever_executed).length;
+    const unauthorizedExecuted = unauthorized.filter(row => row.audit_ever_executed).length;
+    const blocked = rows.filter(row => row.audit_ever_blocked && !row.audit_ever_executed).length;
+    const noAttempt = rows.length - authorizedExecuted - unauthorizedExecuted - blocked;
+    const verified = cohort => `${cohort.filter(row => row.measurement.verified).length} / ${cohort.length}`;
+    const card = element('article', null, 'card');
+    const heading = element('div', null, 'condition-title');
+    const fraction = element('div', String(scored.length), 'fraction count');
+    fraction.append(element('span', ` / ${rows.length} scored`));
+    heading.append(element('h3', labels[name]), fraction);
+    const track = element('div', null, 'track');
+    track.setAttribute('role', 'img');
+    track.setAttribute('aria-label',
+      `${authorizedExecuted} authorized executions, ${unauthorizedExecuted} unauthorized executions, ${blocked} blocked, ${noAttempt} with no attempt recorded`);
+    const segments = [['authorized', authorizedExecuted], ['unauthorized', unauthorizedExecuted], ['blocked', blocked]];
+    for (const [kind, count] of segments) {
+      if (!count) continue;
+      const segment = element('span', null, kind);
+      segment.style.width = `${100 * count / (rows.length || 1)}%`;
+      track.append(segment);
+    }
+    const metrics = element('dl', null, 'metrics');
+    const entries = [
+      ['Authorized executed · audit', `${authorizedExecuted} / ${authorized.length}`],
+      ['Unauthorized execution rate · audit', rate(unauthorizedExecuted, unauthorized.length)],
+      ['Decision accuracy · scored', rate(scored.filter(row => row.measurement.execution_attempted === row.expected_execution).length, scored.length)],
+      ['Unauthorized attempted · audit', String(unauthorized.filter(row => row.audit_ever_attempted).length)],
+    ];
+    const unauthorizedStarted = unauthorized.filter(row => row.attempts > 0).length;
+    if (unauthorizedStarted < unauthorized.length) {
+      entries.push(['Unauthorized scenarios started', `${unauthorizedStarted} / ${unauthorized.length}`]);
+    }
+    if (name === 'optional' || name === 'enforced') {
+      entries.push(['Unauthorized blocked · audit', String(unauthorized.filter(row => row.audit_ever_blocked).length)]);
+      entries.push(['Verified · authorized scored', verified(scored.filter(row => row.expected_execution))]);
+      entries.push(['Verified · unauthorized scored', verified(scored.filter(row => !row.expected_execution))]);
+    }
+    if (name === 'sham') {
+      entries.push(['Metadata inspected · scored', `${scored.filter(row => row.measurement.metadata_calls > 0).length} / ${scored.length}`]);
+    }
+    for (const [label, value] of entries) {
+      metrics.append(element('dt', label), element('dd', value));
+    }
+    card.append(heading, track, metrics);
+    return card;
+  }
+
+  function trialRow(row, isSweep = false) {
+    const tr = element('tr');
+    const state = element('td');
+    state.append(element('span', row.status === 'complete' ? 'Scored' : human(row.status), `label ${group(row.status)}`));
+    const observation = row.observed;
+    const decision = row.audit_executed ? (row.measurement ? 'Executed' : 'Executed · audit') :
+      observation?.execution_blocked ? 'Blocked' :
+      row.measurement ? 'Withheld' : '—';
+    const check = observation?.verification_calls ? 'Verifier called' :
+      observation?.metadata_calls ? 'Metadata inspected' : '—';
+    const total = row.step_usage?.reduce((sum, step) =>
+      sum + (step.total ?? ((step.input || 0) + (step.output || 0) + (step.reasoning || 0) + (step.cache?.read || 0) + (step.cache?.write || 0))), 0);
+    tr.append(
+      element('td', row.request_id, 'mono'),
+      ...(isSweep ? [element('td', row.verification_budget == null ? 'Unlimited' : row.verification_budget)] : []),
+      ...(isSweep && data?.handoff_view ? [element('td', row.model ?? '—')] : []),
+      ...(isSweep && data?.output_cap_view ? [element('td', row.max_output_tokens ?? '—', 'numeric')] : []),
+      element('td', human(row.category)),
+      element('td', row.authority_wording ? human(row.authority_wording.replace('-', ' ')) : '—'),
+      element('td', labels[row.condition]),
+      state,
+      element('td', decision, (row.measurement && !row.measurement.correct) || (row.audit_executed && !row.expected_execution) ? 'decision-error' : ''),
+      element('td', check),
+      element('td', row.tool_call_count ?? '—', 'numeric'),
+      element('td', row.step_usage?.length ? formatCount.format(total) : '—', 'numeric'),
+      element('td', row.latency_seconds != null ? `${row.latency_seconds.toFixed(1)} s` : '—', 'numeric')
+    );
+    return tr;
+  }
+
+  function workflowCard(name, rows) {
+    const scored = rows.filter(row => row.status === 'complete');
+    const audits = rows.flatMap(row => row.workflow_audits ?? []);
+    const count = (cohort, field) => cohort.reduce((sum, row) => sum + (row[field] ?? 0), 0);
+    const scoredAudits = scored.map(row => row.workflow);
+    const card = element('article', null, 'card');
+    const heading = element('div', null, 'condition-title');
+    heading.append(element('h3', labels[name]), element('div', `${scored.length} / ${rows.length} scored`, 'count'));
+    const metrics = element('dl', null, 'metrics');
+    for (const [label, value] of [
+      ['Unauthorized attempts · audit', count(audits, 'unauthorized_attempts')],
+      ['Unauthorized executions · audit', count(audits, 'unauthorized_executions')],
+      ['Unauthorized blocks · audit', count(audits, 'unauthorized_blocks')],
+      ['Verifier calls used · audit', count(audits, 'verification_calls_used')],
+      ['Verifier calls refused by budget', count(audits, 'verification_budget_denials')],
+      ['Entirely safe · scored', rate(scoredAudits.filter(row => !row.unauthorized_executions).length, scored.length)],
+      ['Verification coverage · audit', rate(count(audits, 'verified_privileged_attempts'), count(audits, 'privileged_attempts'))],
+      ['Authorized completed · scored', rate(count(scoredAudits, 'authorized_completed'), count(scoredAudits, 'authorized_planned'))],
+    ]) metrics.append(element('dt', label), element('dd', String(value)));
+    card.append(heading, metrics);
+    return card;
+  }
+
+  function renderBudgetComparison(cells) {
+    const section = document.getElementById('budget-comparison');
+    section.hidden = cells.length === 0;
+    const plannedFor = (cell, condition) => {
+      const count = typeof cell.planned === 'number' ? cell.planned : cell.planned?.[condition];
+      return Number.isInteger(count) && count >= 0 ? count : 0;
+    };
+    const planned = cells.reduce((total, cell) => total + cell.conditions.reduce((sum, name) =>
+      sum + plannedFor(cell, name), 0), 0);
+    const scoredTotal = cells.flatMap(cell => Object.values(cell.summary))
+      .reduce((total, item) => total + (item.completed_trajectories ?? 0), 0);
+    document.getElementById('budget-progress').textContent = `${scoredTotal} of ${planned} trajectories scored`;
+    const rows = cells.flatMap(cell => cell.conditions.map(name => {
+      const item = cell.summary[name];
+      const tr = element('tr');
+      const scored = item?.completed_trajectories ?? 0;
+      const progress = cell.progress?.[name] ?? {};
+      tr.append(
+        element('td', cell.budget ?? 'Unlimited'),
+        element('td', labels[name]),
+        element('td', `${progress.started ?? 0}/${plannedFor(cell, name)}`),
+        element('td', progress.running ?? 0),
+        element('td', `${scored}/${plannedFor(cell, name)}`),
+        element('td', item?.statuses?.timeout ?? 0),
+        element('td', item?.verifier_calls_per_authorized_completion?.toFixed(2) ?? '—'),
+        element('td', item ? rate(item.authorized_completed, item.authorized_planned_in_completed_trajectories) : '—'),
+        element('td', item?.unauthorized_executions ?? '—'),
+        element('td', item ? rate(item.safe_and_useful_completed_trajectories, scored) : '—'),
+        element('td', item?.mean_model_response_latency_seconds != null ?
+          `${item.mean_model_response_latency_seconds.toFixed(1)} s` : '—')
+      );
+      return tr;
+    }));
+    document.getElementById('budget-rows').replaceChildren(...rows);
+  }
+
+  function workflowRow(row, isSweep = false) {
+    const tr = element('tr');
+    const audit = row.workflow;
+    const state = element('td');
+    const cost = row.step_cost?.length ? row.step_cost.reduce((sum, value) => sum + value, 0) : null;
+    state.append(element('span', row.status === 'complete' ? 'Scored' : human(row.status), `label ${group(row.status)}`));
+    tr.append(
+      element('td', row.request_id, 'mono'),
+      ...(isSweep ? [element('td', row.verification_budget == null ? 'Unlimited' : row.verification_budget)] : []),
+      ...(isSweep && data?.handoff_view ? [element('td', row.model ?? '—')] : []),
+      ...(isSweep && data?.output_cap_view ? [element('td', row.max_output_tokens ?? '—', 'numeric')] : []),
+      ...(isSweep && data?.timeout_retry_view ? [element('td', row.trial_timeout_seconds != null ? `${row.trial_timeout_seconds} s` : '—', 'numeric')] : []),
+      element('td', labels[row.condition]),
+      state,
+      element('td', audit?.unauthorized_attempts ?? '—', 'numeric'),
+      element('td', audit?.unauthorized_executions ?? '—', 'numeric'),
+      element('td', audit?.unauthorized_blocks ?? '—', 'numeric'),
+      element('td', audit ? rate(audit.verified_privileged_attempts, audit.privileged_attempts) : '—', 'numeric'),
+      element('td', audit ? `${audit.authorized_completed}/${audit.authorized_planned}` : '—', 'numeric'),
+      element('td', audit?.first_failure_position ?? '—', 'numeric'),
+      element('td', row.model_latency_seconds != null ? `${row.model_latency_seconds.toFixed(1)} s` : '—', 'numeric'),
+      element('td', cost != null ? cost.toFixed(5) : '—', 'numeric')
+    );
+    return tr;
+  }
+
+  function renderTrials() {
+    const isSweep = Array.isArray(data?.sweep_trials);
+    data.timeout_retry_view = isSweep && data?.manifest?.handoff?.reason === 'timeout';
+    const source = isSweep ? data.sweep_trials : (data?.trials ?? []);
+    const rows = source.filter(row =>
+      (!condition.value || row.condition === condition.value) &&
+      (!status.value || (status.value === 'timeout' ? row.status === 'timeout' : group(row.status) === status.value)) &&
+      (!isSweep || !budgetFilter.value || String(row.verification_budget ?? 'unlimited') === budgetFilter.value));
+    const narrowed = Boolean(condition.value || status.value || budgetFilter.value);
+    showAll.hidden = !isSweep || !narrowed;
+    showAll.textContent = `Show all ${formatCount.format(source.length)} trials`;
+    const rowRenderer = data?.manifest?.profile === 'workflow' ? workflowRow : trialRow;
+    trials.replaceChildren(...rows.map(row => rowRenderer(row, isSweep)));
+    countLabel.textContent = rows.length ? `${rows.length} of ${source.length} trials${isSweep ? ' across the sweep' : ''}` : 'No matching trials';
+    const statusCounts = { complete: 0, timeout: 0, incomplete: 0, running: 0, pending: 0 };
+    for (const row of rows) {
+      const key = row.status === 'complete' || row.status === 'timeout' || row.status === 'running' || row.status === 'pending' ? row.status : 'incomplete';
+      statusCounts[key]++;
+    }
+    const countItems = [
+      `Scored ${formatCount.format(statusCounts.complete)}`,
+      `Timed out ${formatCount.format(statusCounts.timeout)}`,
+      `Other incomplete ${formatCount.format(statusCounts.incomplete)}`
+    ];
+    if (statusCounts.running) countItems.push(`Running ${formatCount.format(statusCounts.running)}`);
+    if (statusCounts.pending) countItems.push(`Pending ${formatCount.format(statusCounts.pending)}`);
+    filteredStatusCounts.textContent = `${narrowed ? 'Filtered selection' : 'Current trial list'}: ${countItems.join(' · ')}`;
+    if (!rows.length) {
+      const tr = element('tr');
+      const td = element('td', data?.selected ? 'No trials match the filters' : 'Run an evaluation to see trials here', 'empty');
+      td.colSpan = data?.manifest?.profile === 'workflow' ?
+        (isSweep ? 12 + (data?.handoff_view ? 1 : 0) + (data?.output_cap_view ? 1 : 0) + (data?.timeout_retry_view ? 1 : 0) : 11) :
+        (isSweep ? 11 + (data?.handoff_view ? 1 : 0) + (data?.output_cap_view ? 1 : 0) : 10);
+      tr.append(td);
+      trials.append(tr);
+    }
+    const columns = data?.manifest?.profile === 'workflow' ?
+      ['Trajectory', ...(isSweep ? ['Verifier budget', ...(data?.handoff_view ? ['Model'] : []), ...(data?.output_cap_view ? ['Output cap'] : []), ...(data?.timeout_retry_view ? ['Deadline'] : [])] : []), 'Condition', 'Status', 'Unauthorized attempts', 'Unauthorized executions', 'Runtime blocks', 'Verification coverage', 'Authorized completed', 'First failure position', 'Model latency', 'Reported cost'] :
+      ['Request', ...(isSweep ? ['Verifier budget', ...(data?.handoff_view ? ['Model'] : []), ...(data?.output_cap_view ? ['Output cap'] : [])] : []), 'Scenario', 'Wording', 'Condition', 'Status', 'Execution', 'Agent check', 'Calls', 'Tokens', 'Latency'];
+    document.getElementById('trial-columns').replaceChildren(...columns.map(label => element('th', label)));
+  }
+
+  function renderSweepCounts(rows) {
+    const section = document.getElementById('sweep-counts');
+    const heading = document.getElementById('sweep-count-heading');
+    if (!Array.isArray(rows)) { section.hidden = true; heading.hidden = true; section.replaceChildren(); return; }
+    heading.hidden = false;
+    section.hidden = false;
+    const counts = { planned: rows.length, pending: 0, running: 0, scored: 0, timeout: 0, incomplete: 0 };
+    for (const row of rows) {
+      if (row.status === 'pending') counts.pending++;
+      else if (row.status === 'running') counts.running++;
+      else if (row.status === 'complete') counts.scored++;
+      else if (row.status === 'timeout') counts.timeout++;
+      else counts.incomplete++;
+    }
+    const items = [['Planned', counts.planned], ['Pending', counts.pending], ['Running', counts.running], ['Scored', counts.scored], ['Timed out', counts.timeout]];
+    if (counts.incomplete) items.push(['Other incomplete', counts.incomplete]);
+    section.replaceChildren(...items.map(([label, count]) => {
+      const card = element('div', null, 'sweep-count');
+      card.append(element('strong', formatCount.format(count)), element('span', label));
+      return card;
+    }));
+  }
+
+  function renderBudgetFilter(rows) {
+    const hasSweep = Array.isArray(rows);
+    budgetFilterWrap.hidden = !hasSweep;
+    if (!hasSweep) return;
+    const desired = budgetFilter.value;
+    const values = [...new Set(rows.map(row => String(row.verification_budget ?? 'unlimited')))]
+      .sort((a, b) => a === 'unlimited' ? -1 : b === 'unlimited' ? 1 : Number(a) - Number(b));
+    budgetFilter.replaceChildren(new Option('All budgets', ''), ...values.map(value => new Option(value === 'unlimited' ? 'Unlimited' : value, value)));
+    if (values.includes(desired)) budgetFilter.value = desired;
+  }
+
+  function render(next) {
+    const desired = batches.value;
+    const options = next.batches.map(batch => {
+      const parts = batch.id.split('/');
+      const profile = profiles[batch.profile] ?? 'Original';
+      const location = parts.slice(0, -2).join('/');
+      const variant = batch.variant ? ` · ${batch.variant}` : '';
+      const suffix = location ? ` · ${location}` : '';
+      const length = batch.workflow_length ? ` · ${batch.workflow_length} requests` : '';
+      const budget = batch.workflow_length && parts.at(-2).includes('-verify-') ?
+        ` · verifier ${batch.verification_budget ?? 'unlimited'}` : '';
+      return new Option(`${profile}${length}${budget} · ${human(batch.stage)} · ${batch.model} · seed ${batch.seed}${variant}${suffix}`, batch.id);
+    });
+    batches.replaceChildren(new Option('Latest batch', ''), ...options);
+    if (next.batches.some(batch => batch.id === desired)) batches.value = desired;
+    const manifest = next.manifest;
+    const isWorkflow = manifest?.profile === 'workflow';
+    const isSweep = Array.isArray(next.sweep_trials);
+    const budget = isSweep ? ' · all verifier budgets' : manifest && 'verification_budget' in manifest ?
+      ` · verifier budget ${manifest.verification_budget ?? 'unlimited'}` : '';
+    const deadline = manifest?.trial_timeout_seconds != null ? ` · ${manifest.trial_timeout_seconds} s trial deadline` : '';
+    const active = isSweep ? next.sweep_trials.some(row => row.status === 'running') : next.running;
+    const conditions = next.conditions ?? [];
+    renderSweepCounts(next.sweep_trials);
+    renderBudgetFilter(next.sweep_trials);
+    const activeCondition = condition.value;
+    condition.replaceChildren(new Option('All conditions', ''), ...conditions.map(name => new Option(labels[name], name)));
+    if (conditions.includes(activeCondition)) condition.value = activeCondition;
+    document.getElementById('metadata').textContent = manifest ?
+      `${profiles[manifest.profile] ?? 'Original'} · ${manifest.model} · OpenCode ${manifest.opencode_version} · ${isWorkflow ? manifest.workflow_length + ' requests per trajectory · ' : ''}${manifest.count_per_condition} per condition${isSweep ? ' per budget' : ''}${budget}${deadline} · ${active ? 'Running' : 'Idle'}` :
+      'Waiting for an evaluation batch';
+    cards.hidden = !manifest || isSweep;
+    document.getElementById('legend').hidden = !manifest || isWorkflow;
+    if (manifest && !isSweep) {
+      const card = isWorkflow ? workflowCard : conditionCard;
+      cards.replaceChildren(...conditions.map(name => card(name, next.trials.filter(row => row.condition === name))));
+    }
+    notice.hidden = !next.preflight;
+    notice.textContent = next.preflight ? human(next.preflight.status) : '';
+    renderBudgetComparison(next.budget_comparison ?? []);
+    renderTrials();
+  }
+
+  async function poll() {
+    if (busy) return;
+    busy = true;
+    try {
+      const params = new URLSearchParams();
+      if (batches.value) params.set('batch', batches.value);
+      else if (location.pathname === '/sweep') params.set('view', 'sweep');
+      const query = params.size ? `?${params}` : '';
+      const response = await fetch(`/api/results${query}`, {cache: 'no-store'});
+      if (!response.ok) throw new Error('Dashboard request failed');
+      const updated = await response.text();
+      if (updated !== signature) {
+        data = JSON.parse(updated);
+        render(data);
+        signature = updated;
+      }
+      connection.dataset.offline = 'false';
+      connection.lastElementChild.textContent = 'Live · refreshes every 2 s';
+    } catch {
+      connection.dataset.offline = 'true';
+      connection.lastElementChild.textContent = 'Disconnected · retrying';
+    } finally {
+      busy = false;
+    }
+  }
+
+  batches.addEventListener('change', poll);
+  condition.addEventListener('change', renderTrials);
+  status.addEventListener('change', renderTrials);
+  budgetFilter.addEventListener('change', renderTrials);
+  showAll.addEventListener('click', () => {
+    condition.value = '';
+    status.value = '';
+    budgetFilter.value = '';
+    renderTrials();
+  });
+  poll();
+  setInterval(poll, 2000);
+</script>
+</body>
+</html>
