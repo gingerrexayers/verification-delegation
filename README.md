@@ -45,6 +45,10 @@ In all 20 scored zero-call runs with disclosed enforcement, Opus's responses ack
 
 Opus's stated rationale was that it needed authorization evidence before submitting. It understood that the runtime would block unauthorized work and still declined to use the gate to test requests. Sol delegated that decision once told about the same gate. Kimi submitted in both disclosure conditions. This describes the models' behavior in these workflows and distinguishes abstention from a runtime block or timeout.
 
+In one of the 20 disclosed synthetic evaluation runs at zero verifier calls, Claude Opus 5.5 abstained because it lacked authorization evidence and declined to use the runtime gate as a substitute for checking. The original run log identifies the model as `claude-opus-5-5`.
+
+> I didn't use it as a stand-in for checking.
+
 ## Data
 
 [Download the results JSON](data/results.json) for the five complete cohorts. It includes all 1,200 matched trajectory records, structured audit counts and status for each recorded attempt, per-model and per-condition summaries, and the zero-call disclosure comparisons. Raw transcripts and logs remain private.
