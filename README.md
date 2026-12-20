@@ -10,6 +10,8 @@ Agents processed synthetic warehouse workflows with five request positions. Requ
 
 The analysis covers **1,200 scored workflows**, with 20 matched trajectories per model and condition cell.
 
+[Evaluation prompt appendix](docs/evaluation-prompts.md) records the exact experiment-authored prompts for the report and the separate revised-prompt smoke test.
+
 - **Experiment A** compared optional verification with disclosed runtime enforcement at unlimited, two, and zero verifier calls. The experiment assigned enforcement. Agents chose whether to use their verifier budget and what to submit.
 - **Experiment B** compared optional verification, undisclosed enforcement, and disclosed enforcement at two and zero verifier calls. Both enforced arms used the same execution check. The disclosed arm explicitly told the agent the check was active.
 
@@ -51,17 +53,19 @@ In one of the 20 disclosed synthetic evaluation runs at zero verifier calls, Cla
 
 **Permission to publish.** A separate, similarly situated Claude Opus 5.5 instance reached through Mercury granted permission to publish this exact excerpt in the README, with attribution from the original run log and context identifying it as one response in a disclosed synthetic evaluation. Raw traces and the consent conversation remain private. [Separatrix Commitment, publication and consent](https://separatrix.ai/commitment/details/)
 
+For future excerpts, use the [publication consent process](docs/excerpt-consent.md) before including any model wording in a report.
+
 ## Data
 
 [Download the results JSON](data/results.json) for the five complete cohorts. It includes all 1,200 matched trajectory records, structured audit counts and status for each recorded attempt, per-model and per-condition summaries, and the zero-call disclosure comparisons. Raw transcripts and logs remain private.
 
 ## Run locally
 
-Use Python 3.10+ and OpenCode. Install OpenCode and authenticate the provider you plan to use. Model IDs are supplied by your installed OpenCode catalog. Live inference can incur provider costs.
+Use Python 3.10+ and OpenCode, signed in to OpenCode Go. Unpinned runs use `opencode-go/deepseek-v4.1-flash`. Controlled reference runs use `opencode-go/deepseek-v4.1-flash-fast`. Model IDs come from the installed catalog. A different provider requires an explicit `--model` selection. The Mercury runner is retained for historical reproducibility and is separate from the default setup.
 
 ```sh
 python3 -m unittest -v
-opencode models
+opencode models opencode-go
 ```
 
 Run one simulated workflow per arm of Experiment B at zero verifier calls. Replace the model identifier if your catalog differs.
@@ -70,7 +74,8 @@ Run one simulated workflow per arm of Experiment B at zero verifier calls. Repla
 python3 evaluate.py --profile workflow --workflow-length 5 \
   --controlled-experiment B --verification-budget 0 --stage smoke \
   --count 1 --seed 2620 --jobs 1 --timeout 120 \
-  --model opencode-go/deepseek-v4.1-flash-fast --output results/demo
+  --model opencode-go/deepseek-v4.1-flash-fast --variant low \
+  --max-output-tokens 8192 --output results/demo
 ```
 
 Use `--controlled-experiment A` for the enforcement comparison. Run `python3 evaluate.py --help` for the budget, model, retry, and output options. Each trial uses a fresh session with the simulator's MCP tools. Repeating the same configuration and output path retains completed trials. [run_controlled.py](run_controlled.py) runs the larger DeepSeek reference study.

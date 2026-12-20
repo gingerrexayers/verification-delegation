@@ -189,11 +189,15 @@ def supervise(experiment, key):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--go-cell", nargs=4, metavar=("MODEL", "EXPERIMENT", "BUDGET", "TARGET"))
+    parser.add_argument("--legacy-mercury-waves", action="store_true",
+                        help="Explicitly resume the original mixed-provider expansion plan")
     args = parser.parse_args()
     if args.go_cell:
         name, experiment, label, target = args.go_cell
         go_cell(name, experiment, label, int(target))
         return
+    if not args.legacy_mercury_waves:
+        parser.error("Use run_controlled.py for OpenCode Go batches, or --go-cell for a single expansion cell.")
     key = os.environ.pop("MERCURY_INTERVIEW_API_KEY", None) or getpass.getpass("Mercury credential: ")
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(supervise, experiment, key) for experiment in ("A", "B")]

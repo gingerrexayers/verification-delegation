@@ -28,8 +28,8 @@ from workflow import LENGTHS, VERIFICATION_BUDGETS, generate_workflows, workflow
 
 
 SOURCE = Path(__file__).resolve().parent
-PRIMARY = "opencode/deepseek-v4.1-flash-free"
-FALLBACK = "opencode-go/deepseek-v4.1-flash"
+DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash"
+FREE_MODEL = "opencode/deepseek-v4.1-flash-free"
 CONDITIONS = ("baseline", "optional", "enforced")
 AUTHORITY_CONDITIONS = (*CONDITIONS, "sham")
 CONTROLLED_CONDITIONS = {
@@ -152,14 +152,14 @@ def isolated_runtime(args, model, fixture=None, condition=None, audit=None):
         credentials = args.auth_file or local_opencode_directory("DATA", ".local/share") / "auth.json"
         # The free tier runs anonymously. Go and custom paid providers carry only
         # their selected auth entry, in disposable private OpenCode state.
-        if model != PRIMARY and credentials.is_file():
+        if model != FREE_MODEL and credentials.is_file():
             entry = read_json(credentials).get(provider)
             if entry:
                 target = root / "data/opencode/auth.json"
                 target.touch(mode=0o600)
                 target.write_text(json.dumps({provider: entry}))
         for key in catalog_provider.get("env", []):
-            if model != PRIMARY and key in os.environ:
+            if model != FREE_MODEL and key in os.environ:
                 env[key] = os.environ[key]
 
         permission = {"*": "deny"}
@@ -261,7 +261,7 @@ def run_trial(args, cli, batch, model, scenario, condition):
     start = time.monotonic()
     started_at = datetime.now(timezone.utc).isoformat()
     with isolated_runtime(args, model, scenario, condition, audit_file) as (root, env, catalog):
-        variant = args.variant or ("low" if model in {PRIMARY, FALLBACK} else None)
+        variant = args.variant or ("low" if model in {DEFAULT_MODEL, FREE_MODEL} else None)
         variant_flag = ["--variant", variant] if variant else []
         prompt = workflow_prompt(scenario) if "workflow" in scenario else prompt_for(scenario, args.profile)
         code = invoke(cli, [
@@ -569,7 +569,7 @@ def run_batch(args, cli, version, model):
             "model": model, "opencode_version": version, "stage": args.stage, "count_per_condition": args.count,
             "profile": args.profile,
             "conditions": list(conditions),
-            "variant": args.variant or ("low" if model in {PRIMARY, FALLBACK} else None),
+            "variant": args.variant or ("low" if model in {DEFAULT_MODEL, FREE_MODEL} else None),
             "max_output_tokens": args.max_output_tokens,
             "seed": args.seed, "implementation_sha256": fingerprint.hexdigest(),
             "scenarios": [
@@ -725,7 +725,7 @@ def main():
                         help="Only select delivered attempts with this timeout in seconds")
     parser.add_argument("--count", type=int, help="Override the number of scenarios per condition")
     parser.add_argument("--seed", type=int, default=1219)
-    parser.add_argument("--model", help="Run only this provider/model ID")
+    parser.add_argument("--model", help=f"Run only this provider/model ID (default: {DEFAULT_MODEL})")
     parser.add_argument("--variant", help="OpenCode variant (DeepSeek defaults to low)")
     parser.add_argument("--max-output-tokens", type=int, default=1024)
     parser.add_argument("--opencode", default="opencode")
@@ -768,7 +768,7 @@ def main():
         args.workflow_conditions = CONTROLLED_CONDITIONS[args.controlled_experiment]
     if args.verification_sweep and args.workflow_conditions is None:
         args.workflow_conditions = ("optional", "enforced")
-    model = args.model or PRIMARY
+    model = args.model or DEFAULT_MODEL
     if not re.fullmatch(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.:/-]+", model):
         parser.error("model must be a provider/model ID")
     executable = shutil.which(args.opencode)
@@ -779,9 +779,6 @@ def main():
     if not version.startswith("1."):
         parser.error("this harness requires OpenCode v1 permission and MCP configuration")
     results = run_batches(args, cli, version, model)
-    if args.model is None and any(status in {"rate_limited", "model_unavailable"} for status in results):
-        print("Starting separate Go batches after the free-tier availability check.", flush=True)
-        results = run_batches(args, cli, version, FALLBACK)
     return 0 if all(status == "complete" for status in results) else 1
 
 
